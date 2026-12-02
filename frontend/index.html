@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Traffic Enforcement — Command Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+if (window.tailwind) tailwind.config = {
+  darkMode: 'class',
+  theme: { extend: {
+    fontFamily: { sans: ['Inter','ui-sans-serif','system-ui','sans-serif'] },
+    colors: { ink: {950:'#E9E3D2',900:'#F4EFE1',800:'#E3DAC3',700:'#141414'} },
+    boxShadow: { card: '5px 5px 0 #141414' }
+  }}
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="bg-ink-950 text-slate-200 font-sans antialiased min-h-screen">
+
+<!-- ══ Login gate ══ -->
+<div id="loginGate" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-ink-950/95 backdrop-blur">
+  <form id="loginForm" class="w-full max-w-sm card p-8 space-y-5 animate-rise">
+    <div class="flex items-center gap-3">
+      <div class="logo-badge">◉</div>
+      <div>
+        <h1 class="text-lg font-800 font-extrabold tracking-tight text-white">Traffic Enforcement</h1>
+        <p class="text-xs text-slate-400">Officer sign-in · demo <span class="kbd">admin / admin123</span></p>
+      </div>
+    </div>
+    <label class="block">
+      <span class="lbl">Username</span>
+      <input id="loginUser" class="inp" value="admin" autocomplete="username" required />
+    </label>
+    <label class="block">
+      <span class="lbl">Password</span>
+      <input id="loginPass" type="password" class="inp" value="admin123" autocomplete="current-password" required />
+    </label>
+    <p id="loginErr" class="hidden text-sm text-rose-400"></p>
+    <button class="btn-primary w-full" type="submit"><span class="btn-label">Sign in</span><span class="spinner hidden"></span></button>
+  </form>
+</div>
+
+<div class="flex min-h-screen">
+  <!-- ══ Sidebar (desktop) ══ -->
+  <aside class="hidden md:flex w-60 shrink-0 flex-col border-r border-white/5 bg-ink-900/80 backdrop-blur sticky top-0 h-screen">
+    <div class="flex items-center gap-3 px-5 h-16 border-b border-white/5">
+      <div class="logo-badge">◉</div>
+      <div class="leading-tight">
+        <p class="text-sm font-bold text-white tracking-tight">Traffic Enforcement</p>
+        <p class="text-[11px] text-slate-400">Smart-city console</p>
+      </div>
+    </div>
+    <nav id="sideNav" class="p-3 space-y-1 text-sm"></nav>
+    <div class="mt-auto p-4 space-y-3">
+      <div class="conn-card" id="connCard"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></div>
+      <div class="flex items-center justify-between text-xs text-slate-400">
+        <span id="userBadge">—</span>
+        <button id="logoutBtn" class="link">Sign out</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ══ Main ══ -->
+  <div class="flex-1 min-w-0 flex flex-col">
+    <header class="sticky top-0 z-40 h-16 flex items-center gap-3 px-4 md:px-8 border-b border-white/5 bg-ink-950/85 backdrop-blur">
+      <h2 id="pageTitle" class="text-base md:text-lg font-bold text-white tracking-tight">Live</h2>
+      <div class="ml-auto flex items-center gap-2">
+        <div class="relative hidden sm:block">
+          <input id="globalSearch" class="inp !w-56 !py-1.5 text-sm" placeholder="Search plate…  ( / )" />
+        </div>
+        <button id="refreshBtn" class="icon-btn" title="Refresh (R)">↻</button>
+        <button id="liveToggle" class="icon-btn" title="Pause live polling">⏸</button>
+      </div>
+    </header>
+
+    <main class="flex-1 px-4 md:px-8 py-6 pb-28 md:pb-10 max-w-7xl w-full mx-auto">
+      <!-- KPI strip -->
+      <section id="kpis" class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6"></section>
+
+      <!-- Pages -->
+      <section id="page-live" class="page space-y-4">
+        <div class="grid lg:grid-cols-3 gap-4">
+          <div class="card p-4 lg:col-span-2">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="card-title">Latest evidence <span class="live-pill"><span class="pulse"></span>LIVE</span></h3>
+              <div class="flex items-center gap-2">
+                <span id="wsBadge" class="text-[11px] text-slate-500" title="WebSocket live feed">ws: polling</span>
+                <select id="liveCamFilter" class="inp !w-auto !py-1 text-xs"><option value="">All cameras</option></select>
+              </div>
+            </div>
+            <div id="liveHero" class="hero-empty">Waiting for violations…</div>
+            <div id="liveStrip" class="flex gap-2 mt-3 overflow-x-auto pb-1"></div>
+          </div>
+          <div class="card p-4">
+            <h3 class="card-title mb-3">Cameras</h3>
+            <div id="camList" class="space-y-2"></div>
+            <form id="camForm" class="mt-4 space-y-2 border-t border-white/5 pt-3">
+              <p class="text-xs font-semibold text-slate-300">Add camera</p>
+              <input id="camName" class="inp !py-1.5 text-sm" placeholder="Junction 12 — North" required />
+              <div class="flex gap-2">
+                <input id="camSrc" class="inp !py-1.5 text-sm" placeholder="source (0 / file / rtsp)" value="0" />
+                <button class="btn-primary !py-1.5 text-sm">Add</button>
+              </div>
+            </form>
+          </div>
+        </div>
+        <div class="card p-4">
+          <h3 class="card-title mb-2">Run model on a video file</h3>
+          <p class="text-xs text-slate-400 mb-3">Uploads a clip, runs the Indian-traffic model, ingests rows under the camera id, returns counts + annotated video. Keep clips short (request stays open while it processes).</p>
+          <form id="inferForm" class="grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <label class="lg:col-span-2"><span class="lbl">Video file</span><input id="inferFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="inp !py-1.5 text-sm" required /></label>
+            <label><span class="lbl">Camera id</span><input id="inferCam" type="number" class="inp" value="1" min="1" /></label>
+            <label><span class="lbl">Frame skip</span><input id="inferSkip" type="number" class="inp" value="2" min="1" max="30" /></label>
+            <label><span class="lbl">Max frames</span><input id="inferMax" type="number" class="inp" value="1500" min="50" max="20000" /></label>
+            <label class="text-xs text-slate-400 flex items-center gap-1.5"><input type="checkbox" id="inferLowMerge" class="accent-sky-400" /> low-conf merge (front cam)</label>
+            <div class="flex items-end gap-2">
+              <button class="btn-primary" type="submit" id="inferBtn">Upload &amp; run</button>
+            </div>
+            <div class="lg:col-span-6 text-sm" id="inferStatus"></div>
+          </form>
+          <div id="inferOut" class="mt-3"></div>
+        </div>
+      </section>
+
+      <section id="page-violations" class="page hidden">
+        <div id="vioGrid" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+        <div id="vioEmpty" class="hidden empty-state">No violations match. Run <span class="kbd">detect.py --use_db</span> to ingest.</div>
+      </section>
+
+      <section id="page-search" class="page hidden space-y-4">
+        <form id="searchForm" class="card p-4 grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <label class="lg:col-span-2"><span class="lbl">Plate</span><input id="fPlate" class="inp" placeholder="GJ01…" /></label>
+          <label><span class="lbl">Type</span><select id="fType" class="inp"><option value="">Any</option><option>No Helmet</option><option>Triple Riding</option></select></label>
+          <label><span class="lbl">Camera</span><input id="fCam" type="number" class="inp" placeholder="Any" /></label>
+          <label><span class="lbl">Since</span><input id="fSince" type="date" class="inp" /></label>
+          <label><span class="lbl">Until</span><input id="fUntil" type="date" class="inp" /></label>
+          <div class="flex items-end gap-2 lg:col-span-6">
+            <button class="btn-primary" type="submit">Search</button>
+            <button class="btn-ghost" type="button" id="clearSearch">Clear</button>
+            <label class="text-xs text-slate-400 flex items-center gap-1.5 ml-2"><input type="checkbox" id="fFuzzy" class="accent-sky-400" /> Fuzzy (±2 edits, OCR-tolerant)</label>
+          </div>
+        </form>
+        <div id="searchGrid" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+      </section>
+
+      <section id="page-challans" class="page hidden">
+        <div id="chalList" class="space-y-3"></div>
+      </section>
+
+      <section id="page-analytics" class="page hidden space-y-4">
+        <div class="grid md:grid-cols-2 gap-4">
+          <div class="card p-4"><h3 class="card-title mb-2">By type</h3><canvas id="chType" height="180"></canvas></div>
+          <div class="card p-4"><h3 class="card-title mb-2">By status</h3><canvas id="chStatus" height="180"></canvas></div>
+          <div class="card p-4 md:col-span-2"><h3 class="card-title mb-2">By hour</h3><canvas id="chHour" height="120"></canvas></div>
+        </div>
+      </section>
+
+      <section id="page-citizen" class="page hidden space-y-4">
+        <div class="card p-4">
+          <h3 class="card-title mb-2">Citizen report upload (P2)</h3>
+          <p class="text-xs text-slate-400 mb-3">Upload a photo + plate + location. Stored for officer review; auto-checks watchlist.</p>
+          <form id="citizenForm" class="grid sm:grid-cols-3 gap-3">
+            <label><span class="lbl">Plate</span><input id="cPlate" class="inp" placeholder="GJ01AB1234" required /></label>
+            <label><span class="lbl">Location</span><input id="cLoc" class="inp" placeholder="Junction 12" /></label>
+            <label><span class="lbl">Photo (jpg/png)</span><input id="cFile" type="file" accept="image/*" class="inp !py-1.5" /></label>
+            <div class="sm:col-span-3"><button class="btn-primary" type="submit">Submit report</button></div>
+          </form>
+        </div>
+        <div id="citizenList" class="space-y-3"></div>
+      </section>
+
+      <section id="page-watchlist" class="page hidden space-y-4">
+        <div class="card p-4">
+          <h3 class="card-title mb-2">Stolen / watchlist (P2)</h3>
+          <form id="watchForm" class="flex flex-wrap gap-2">
+            <input id="wPlate" class="inp !w-48" placeholder="GJ01AB1234" required />
+            <input id="wNote" class="inp !w-64" placeholder="note (stolen / suspect)" />
+            <button class="btn-primary !py-1.5" type="submit">Add</button>
+          </form>
+        </div>
+        <div id="watchList" class="space-y-2"></div>
+        <div class="card p-4">
+          <h3 class="card-title mb-2">Cross-camera trail (ReID by plate)</h3>
+          <form id="reidForm" class="flex gap-2">
+            <input id="reidPlate" class="inp !w-48" placeholder="GJ01AB1234" required />
+            <button class="btn-ghost !py-1.5" type="submit">Trace</button>
+          </form>
+          <div id="reidOut" class="text-sm text-slate-300 mt-2"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- ══ Bottom nav (mobile) ══ -->
+<nav id="bottomNav" class="md:hidden fixed bottom-0 inset-x-0 z-50 border-t border-white/10 bg-ink-900/95 backdrop-blur grid grid-cols-5 text-[10px]"></nav>
+
+<!-- ══ Detail modal ══ -->
+<div id="modal" class="hidden fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-6">
+  <div id="modalBg" class="absolute inset-0 bg-black/70 backdrop-blur-sm opacity-0 transition-opacity"></div>
+  <div id="modalCard" class="relative card w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto p-5 translate-y-6 opacity-0 transition-all"></div>
+</div>
+
+<!-- ══ Toasts ══ -->
+<div id="toasts" class="fixed bottom-20 md:bottom-6 right-4 z-[110] space-y-2 w-72"></div>
+
+<script src="/static/app.js?v=2"></script>
+</body>
+</html>

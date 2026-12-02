@@ -1,0 +1,12 @@
+# Backend (ROADMAP 3.2) — FastAPI + SQLAlchemy + JWT. No Docker.
+# Dev: pip install -r backend/requirements.txt && uvicorn backend.main:app --reload
+# Postgres/Redis drivers included for NATIVE (non-Docker) services; SQLite default needs neither.
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic>=2
+pyjwt
+bcrypt
+python-multipart
+psycopg[binary]
+redis

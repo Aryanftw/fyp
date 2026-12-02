@@ -1,0 +1,55 @@
+# Indian-traffic single model (nc=6, mobile OFF by default D27). Train once, then use MODEL everywhere.
+MODEL=training/runs/detect/indian-model-2v640/best.pt
+
+# 0. Train (Colab GPU) — run from training/ so output lands at runs/detect/<name>/
+# cd training && python train_indian_model.py --data ../datasets/indian_traffic/data.yaml --epochs 150 --imgsz 640 --batch 16 --patience 30 --name indian-model-2v640
+
+# 1. Test single image
+python test_image.py --model $MODEL --image image1.jpg --show
+
+# 2. More images
+python test_image.py --model $MODEL --image image2.jpg --show
+python test_image.py --model $MODEL --image image3.jpg --show
+python test_image.py --model $MODEL --image image4.jpg --show
+
+# 3. Run on video (defaults now recall-first: bike 0.20, crops 0.10/0.20, imgsz 832, every frame)
+python detect.py --model $MODEL --source input-video.mp4 --show --night off
+
+# 4. Run on video no save (faster for demo)
+python detect.py --model $MODEL --source input-video.mp4 --show --no_save_video
+
+# 5. Every frame (smoother but slower)
+python detect.py --model $MODEL --source input-video.mp4 --show --no_save_video --frame_skip 1
+
+# 6. Webcam live
+python detect.py --model $MODEL --source 0 --show --no_save_video
+
+# 7. Log to backend DB instead of CSV
+python detect.py --model $MODEL --source input-video.mp4 --use_db --camera_id 1 --model_version indian-1
+
+# 8. Debug raw detections on image (conf=0.01 shows everything model sees)
+python debug_test.py --model $MODEL --image image1.jpg --conf 0.01
+
+# 9. Model info and parameter count
+python check_models.py --model $MODEL
+
+# 10. Run unit tests
+python tests/test_violation_logic.py && python tests/test_box_utils.py && python tests/test_backend_32.py
+
+# 11. Evaluate (mAP table; --exclude-mobile reports 5-class mean, mobile out of scope D27)
+python training/evaluate_models.py --model $MODEL --data datasets/indian_traffic/data.yaml --exclude-mobile
+
+# 12. Model confusion matrix
+python evaluation/confusion_matrix_models.py --model $MODEL --data datasets/indian_traffic/data.yaml
+
+# 13. Violation confusion matrix (needs evaluation/test_images + ground_truth.csv)
+python evaluation/create_ground_template.py --images_dir evaluation/test_images
+python evaluation/confusion_matrix_violations.py --model $MODEL --images_dir evaluation/test_images --ground_truth evaluation/ground_truth.csv
+
+# 14. Backend API (no Docker)
+pip install -r backend/requirements.txt
+uvicorn backend.main:app --reload
+# dashboard: http://localhost:8000/dashboard/  (admin / admin123)
+
+# 15. View violations log after running detect.py
+python -c "import csv; rows = list(csv.DictReader(open('output/violations_log.csv'))); print(f'Total violations logged: {len(rows)}'); [print(f'  Frame {r[\"frame_id\"]} | {r[\"violations\"]} | Plate: {r[\"plate_text\"] or \"not found\"}') for r in rows]"
