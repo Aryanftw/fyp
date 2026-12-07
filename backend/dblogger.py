@@ -82,3 +82,53 @@ class DBLogger:
                     "violation_image": ev_key, "plate_image": pl_key})
         print(f"  [DBLOG] id={vid} frame={frame_id} track={track_id} {' + '.join(violations)} plate='{plate_text}'")
         return vid
+
+    def update_plate(self, row_id, plate_text="", plate_conf=0.0,
+                     plate_status=None, frame_id=None, track_id=None,
+                     violations=None, **legacy):
+        """Patch the plate of an already-inserted violation row."""
+        if row_id is None:
+            return False
+        if plate_status is None:
+            plate_status = _plate_status(plate_text)
+        db = SessionLocal()
+        try:
+            v = db.get(Violation, row_id)
+            if v is None:
+                return False
+            target = (" | ".join(violations) if violations
+                      else v.violation_type)
+            v.plate_text = plate_text
+            v.plate_status = plate_status
+            db.commit()
+        finally:
+            db.close()
+        if self.csv_path:
+            try:
+                rows, changed = [], False
+                with open(self.csv_path, newline="", encoding="utf-8") as f:
+                    reader = csv.DictReader(f)
+                    fields = reader.fieldnames or CSV_FIELDS
+                    for row in reader:
+                        if (row.get("run_id") == self.run_id
+                                and row.get("violations") == target
+                                and (frame_id is None
+                                     or str(row.get("frame_id")) == str(frame_id))
+                                and (track_id is None
+                                     or str(row.get("track_id")) == str(track_id))
+                                and row.get("plate_text", "") != plate_text):
+                            row["plate_text"] = plate_text
+                            row["plate_status"] = plate_status
+                            row["plate_conf"] = round(float(plate_conf or 0.0), 4)
+                            changed = True
+                        rows.append(row)
+                if changed:
+                    tmp = self.csv_path + ".tmp"
+                    with open(tmp, "w", newline="", encoding="utf-8") as f:
+                        w = csv.DictWriter(f, fieldnames=fields)
+                        w.writeheader()
+                        w.writerows(rows)
+                    os.replace(tmp, self.csv_path)
+            except Exception:
+                pass
+        return True

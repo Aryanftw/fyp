@@ -19,7 +19,7 @@ if (window.tailwind) tailwind.config = {
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/styles.css?v=5">
 </head>
 <body class="bg-ink-950 text-slate-200 font-sans antialiased min-h-screen">
 
@@ -85,40 +85,29 @@ if (window.tailwind) tailwind.config = {
 
       <!-- Pages -->
       <section id="page-live" class="page space-y-4">
-        <div class="grid lg:grid-cols-3 gap-4">
-          <div class="card p-4 lg:col-span-2">
+        <div class="grid gap-4">
+          <div class="card p-4">
             <div class="flex items-center justify-between mb-3">
               <h3 class="card-title">Latest evidence <span class="live-pill"><span class="pulse"></span>LIVE</span></h3>
-              <div class="flex items-center gap-2">
-                <span id="wsBadge" class="text-[11px] text-slate-500" title="WebSocket live feed">ws: polling</span>
-                <select id="liveCamFilter" class="inp !w-auto !py-1 text-xs"><option value="">All cameras</option></select>
-              </div>
+              <span id="wsBadge" class="text-[11px] text-slate-500" title="WebSocket live feed">ws: polling</span>
             </div>
             <div id="liveHero" class="hero-empty">Waiting for violations…</div>
             <div id="liveStrip" class="flex gap-2 mt-3 overflow-x-auto pb-1"></div>
           </div>
-          <div class="card p-4">
-            <h3 class="card-title mb-3">Cameras</h3>
-            <div id="camList" class="space-y-2"></div>
-            <form id="camForm" class="mt-4 space-y-2 border-t border-white/5 pt-3">
-              <p class="text-xs font-semibold text-slate-300">Add camera</p>
-              <input id="camName" class="inp !py-1.5 text-sm" placeholder="Junction 12 — North" required />
-              <div class="flex gap-2">
-                <input id="camSrc" class="inp !py-1.5 text-sm" placeholder="source (0 / file / rtsp)" value="0" />
-                <button class="btn-primary !py-1.5 text-sm">Add</button>
-              </div>
-            </form>
-          </div>
         </div>
         <div class="card p-4">
           <h3 class="card-title mb-2">Run model on a video file</h3>
-          <p class="text-xs text-slate-400 mb-3">Uploads a clip, runs the Indian-traffic model, ingests rows under the camera id, returns counts + annotated video. Keep clips short (request stays open while it processes).</p>
+          <p class="text-xs text-slate-400 mb-3">Uploads a clip, runs the Indian-traffic model, ingests rows, returns counts + annotated video. Keep clips short (request stays open while it processes).</p>
           <form id="inferForm" class="grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <label class="lg:col-span-2"><span class="lbl">Video file</span><input id="inferFile" type="file" accept="video/*,.mp4,.avi,.mov,.mkv,.webm" class="inp !py-1.5 text-sm" required /></label>
-            <label><span class="lbl">Camera id</span><input id="inferCam" type="number" class="inp" value="1" min="1" /></label>
             <label><span class="lbl">Frame skip</span><input id="inferSkip" type="number" class="inp" value="2" min="1" max="30" /></label>
             <label><span class="lbl">Max frames</span><input id="inferMax" type="number" class="inp" value="1500" min="50" max="20000" /></label>
-            <label class="text-xs text-slate-400 flex items-center gap-1.5"><input type="checkbox" id="inferLowMerge" class="accent-sky-400" /> low-conf merge (front cam)</label>
+            <div class="text-xs text-slate-400 flex flex-col gap-1.5 justify-center">
+              <label class="flex items-center gap-1.5"><input type="checkbox" id="inferLowMerge" class="accent-sky-400" /> low-conf merge</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" id="inferNoDedup" class="accent-sky-400" /> log every frame (no dedup)</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" id="inferDefer" class="accent-sky-400" checked /> wait for readable plate</label>
+              <label class="flex items-center gap-1.5"><input type="checkbox" id="inferDropNoPlate" class="accent-sky-400" /> drop if no plate</label>
+            </div>
             <div class="flex items-end gap-2">
               <button class="btn-primary" type="submit" id="inferBtn">Upload &amp; run</button>
             </div>
@@ -137,7 +126,6 @@ if (window.tailwind) tailwind.config = {
         <form id="searchForm" class="card p-4 grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <label class="lg:col-span-2"><span class="lbl">Plate</span><input id="fPlate" class="inp" placeholder="GJ01…" /></label>
           <label><span class="lbl">Type</span><select id="fType" class="inp"><option value="">Any</option><option>No Helmet</option><option>Triple Riding</option></select></label>
-          <label><span class="lbl">Camera</span><input id="fCam" type="number" class="inp" placeholder="Any" /></label>
           <label><span class="lbl">Since</span><input id="fSince" type="date" class="inp" /></label>
           <label><span class="lbl">Until</span><input id="fUntil" type="date" class="inp" /></label>
           <div class="flex items-end gap-2 lg:col-span-6">
@@ -161,39 +149,6 @@ if (window.tailwind) tailwind.config = {
         </div>
       </section>
 
-      <section id="page-citizen" class="page hidden space-y-4">
-        <div class="card p-4">
-          <h3 class="card-title mb-2">Citizen report upload (P2)</h3>
-          <p class="text-xs text-slate-400 mb-3">Upload a photo + plate + location. Stored for officer review; auto-checks watchlist.</p>
-          <form id="citizenForm" class="grid sm:grid-cols-3 gap-3">
-            <label><span class="lbl">Plate</span><input id="cPlate" class="inp" placeholder="GJ01AB1234" required /></label>
-            <label><span class="lbl">Location</span><input id="cLoc" class="inp" placeholder="Junction 12" /></label>
-            <label><span class="lbl">Photo (jpg/png)</span><input id="cFile" type="file" accept="image/*" class="inp !py-1.5" /></label>
-            <div class="sm:col-span-3"><button class="btn-primary" type="submit">Submit report</button></div>
-          </form>
-        </div>
-        <div id="citizenList" class="space-y-3"></div>
-      </section>
-
-      <section id="page-watchlist" class="page hidden space-y-4">
-        <div class="card p-4">
-          <h3 class="card-title mb-2">Stolen / watchlist (P2)</h3>
-          <form id="watchForm" class="flex flex-wrap gap-2">
-            <input id="wPlate" class="inp !w-48" placeholder="GJ01AB1234" required />
-            <input id="wNote" class="inp !w-64" placeholder="note (stolen / suspect)" />
-            <button class="btn-primary !py-1.5" type="submit">Add</button>
-          </form>
-        </div>
-        <div id="watchList" class="space-y-2"></div>
-        <div class="card p-4">
-          <h3 class="card-title mb-2">Cross-camera trail (ReID by plate)</h3>
-          <form id="reidForm" class="flex gap-2">
-            <input id="reidPlate" class="inp !w-48" placeholder="GJ01AB1234" required />
-            <button class="btn-ghost !py-1.5" type="submit">Trace</button>
-          </form>
-          <div id="reidOut" class="text-sm text-slate-300 mt-2"></div>
-        </div>
-      </section>
     </main>
   </div>
 </div>
@@ -210,6 +165,6 @@ if (window.tailwind) tailwind.config = {
 <!-- ══ Toasts ══ -->
 <div id="toasts" class="fixed bottom-20 md:bottom-6 right-4 z-[110] space-y-2 w-72"></div>
 
-<script src="/static/app.js?v=2"></script>
+<script src="/static/app.js?v=5"></script>
 </body>
 </html>

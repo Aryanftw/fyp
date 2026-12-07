@@ -9,8 +9,6 @@ const NAV = [
   { id: 'search', label: 'Search', icon: '⌕' },
   { id: 'challans', label: 'Challans', icon: '🧾' },
   { id: 'analytics', label: 'Analytics', icon: '📊' },
-  { id: 'citizen', label: 'Citizen', icon: '✉' },
-  { id: 'watchlist', label: 'Watchlist', icon: '👁' },
 ];
 let state = { page: 'live', live: true, poll: null, charts: {}, lastIds: new Set(), ws: null, wsOk: false };
 
@@ -72,14 +70,14 @@ function renderNav() {
   $$('.page').forEach(p => p.classList.add('hidden'));
   $('#page-' + state.page).classList.remove('hidden');
 }
-function go(id) { state.page = id; renderNav(); load({ silent: false }); if (id === 'analytics') drawAnalytics(); if (id === 'citizen') loadCitizen(); if (id === 'watchlist') { loadWatch(); } }
+function go(id) { state.page = id; renderNav(); load({ silent: false }); if (id === 'analytics') drawAnalytics(); }
 
 /* ── live websocket (D24) with polling fallback ── */
-function connectLiveWS(camId = '') {
+function connectLiveWS() {
   try { state.ws?.close(); } catch { /* noop */ }
   const badge = $('#wsBadge');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const url = `${proto}://${location.host}/api/ws/live/${camId || 0}`;
+  const url = `${proto}://${location.host}/api/ws/live/0`;
   try {
     const ws = new WebSocket(url);
     state.ws = ws;
@@ -89,7 +87,6 @@ function connectLiveWS(camId = '') {
         const m = JSON.parse(ev.data);
         if (m.event === 'violation' && state.page === 'live' && state.live && !document.hidden) loadLive();
         if (m.event === 'challan') toast(`Challan #${m.challan_id} issued`, 'ok');
-        if (m.event === 'watchlist') toast('Watchlist hit', 'err');
         if (m.event === 'delete') { closeModal(); load({ silent: true }); }
       } catch { /* ping frames */ }
     };
@@ -114,7 +111,8 @@ function vcard(v) {
         <span class="text-[11px] text-slate-400">${(v.ts || '').slice(0, 16).replace('T', ' ')}</span>
       </div>
       <div class="flex items-center justify-between text-[11px] text-slate-400">
-        <span>Cam ${v.camera_id ?? '—'} · track ${v.track_id ?? '—'}</span>${chip(v.status || 'detected')}
+        <span>track ${v.track_id ?? '—'}</span>
+        <span class="flex items-center gap-1.5">${chip(v.status || 'detected')}<button class="card-del" data-del="${v.id}" title="Delete this frame">Delete</button></span>
       </div>
     </div></article>`;
 }
@@ -122,13 +120,31 @@ function skeleton(n = 6) { return Array(n).fill('<div class="skel"></div>').join
 function bindCards(root) {
   $$('.vio-card', root).forEach(c => {
     c.onclick = (e) => { if (e.target.closest('.plate-copy')) return; openDetail(+c.dataset.vid); };
-    c.onkeydown = (e) => { if (e.key === 'Enter') openDetail(+c.dataset.vid); };
+    c.onkeydown = (e) => { if (e.key === 'Enter' && !e.target.closest('.plate-copy,.card-del')) openDetail(+c.dataset.vid); };
   });
   $$('.plate-copy', root).forEach(b => b.onclick = async (e) => {
     e.stopPropagation();
     if (!b.dataset.plate) return toast('Plate unreadable — nothing to copy', 'err');
     try { await navigator.clipboard.writeText(b.dataset.plate); toast('Plate copied', 'ok'); }
     catch { toast(b.dataset.plate); }
+  });
+  $$('.card-del', root).forEach(b => b.onclick = async (e) => {
+    e.stopPropagation();
+    const id = +b.dataset.del;
+    if (!confirm(`Delete frame #${id} and its evidence files? This cannot be undone.`)) return;
+    b.disabled = true;
+    try {
+      await delReq(`/api/violations/${id}`);
+      b.closest('.vio-card')?.remove();
+      toast(`Frame #${id} deleted`, 'ok');
+      closeModal();
+      loadKpis();
+      if (state.page === 'live') loadLive();
+      else if (state.page === 'violations') loadViolations('#vioGrid');
+    } catch (err) {
+      b.disabled = false;
+      toast(err.message, 'err');
+    }
   });
 }
 
@@ -152,7 +168,7 @@ async function openDetail(id) {
     openModal(`<div class="space-y-4">
       <div class="flex items-start justify-between gap-3">
         <div><h3 class="text-base font-bold text-white">Violation #${v.id}</h3>
-        <p class="text-xs text-slate-400">${(v.ts || '').replace('T', ' ').slice(0, 19)} · Cam ${v.camera_id ?? '—'} · track ${v.track_id ?? '—'}</p></div>
+        <p class="text-xs text-slate-400">${(v.ts || '').replace('T', ' ').slice(0, 19)} · track ${v.track_id ?? '—'}</p></div>
         <button class="icon-btn" onclick="document.querySelector('#modalBg').click()">✕</button>
       </div>
       <div class="flex flex-wrap gap-1.5">${(v.violation_type || '').split('|').map(s => chip(s.trim())).join('')} ${chip(v.status || 'detected')} ${chip(v.plate_status || 'unreadable')}</div>
@@ -222,9 +238,7 @@ async function loadViolations(into, query = '') {
 async function loadLive() {
   const rows = await loadViolations('#vioGrid');
   if (!rows?.length) return;
-  const camF = $('#liveCamFilter').value;
-  const vis = camF ? rows.filter(v => String(v.camera_id) === camF) : rows;
-  if (!vis.length) return;
+  const vis = rows;
   const hero = vis[0];
   $('#liveHero').innerHTML = hero.evidence_image
     ? `<img src="/${hero.evidence_image.replace(/^\/+/, '')}" class="w-full max-h-72 object-contain rounded-xl bg-black/40" alt="latest">`
@@ -234,14 +248,6 @@ async function loadLive() {
   const fresh = rows.filter(v => !state.lastIds.has(v.id));
   if (state.lastIds.size && fresh.length && !document.hidden) toast(`${fresh.length} new violation${fresh.length > 1 ? 's' : ''}`, 'ok');
   state.lastIds = new Set(rows.map(v => v.id));
-}
-async function loadCams() {
-  try {
-    const cams = await get('/api/cameras');
-    $('#camList').innerHTML = cams.length ? cams.map(c => `<div class="cam-row"><span class="dot ok"></span><span class="font-semibold text-white">${c.name}</span><span class="ml-auto text-slate-500">#${c.id} · ${c.source}</span></div>`).join('') : '<div class="empty-state">No cameras yet</div>';
-    const sel = $('#liveCamFilter');
-    sel.innerHTML = '<option value="">All cameras</option>' + cams.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
-  } catch { $('#camList').innerHTML = '<div class="empty-state">Backend offline</div>'; }
 }
 async function loadChallans() {
   const el = $('#chalList');
@@ -281,12 +287,10 @@ async function load({ silent } = {}) {
     $('#userBadge').textContent = `${u.sub || ''} · ${u.role || ''}`;
     setConn(true, 'Backend live');
     loadKpis();
-    if (state.page === 'live') { loadLive(); loadCams(); connectLiveWS($('#liveCamFilter')?.value || ''); }
+    if (state.page === 'live') { loadLive(); connectLiveWS(); }
     if (state.page === 'violations') loadViolations('#vioGrid');
     if (state.page === 'challans') loadChallans();
     if (state.page === 'analytics') drawAnalytics();
-    if (state.page === 'citizen') loadCitizen();
-    if (state.page === 'watchlist') loadWatch();
   } catch (e) { setConn(false, 'Offline — start API'); if (!silent) toast(e.message, 'err'); }
 }
 
@@ -305,23 +309,17 @@ $('#refreshBtn').onclick = () => load({});
 $('#searchForm').onsubmit = async (e) => {
   e.preventDefault();
   const fuzzy = $('#fFuzzy')?.checked ? '&fuzzy=true' : '';
-  const q = `${$('#fPlate').value ? '&plate=' + encodeURIComponent($('#fPlate').value) : ''}${$('#fType').value ? '&type=' + encodeURIComponent($('#fType').value) : ''}${$('#fCam').value ? '&camera=' + $('#fCam').value : ''}${$('#fSince').value ? '&since=' + $('#fSince').value : ''}${$('#fUntil').value ? '&until=' + $('#fUntil').value + 'T23:59' : ''}${fuzzy}`;
+  const q = `${$('#fPlate').value ? '&plate=' + encodeURIComponent($('#fPlate').value) : ''}${$('#fType').value ? '&type=' + encodeURIComponent($('#fType').value) : ''}${$('#fSince').value ? '&since=' + $('#fSince').value : ''}${$('#fUntil').value ? '&until=' + $('#fUntil').value + 'T23:59' : ''}${fuzzy}`;
   await loadViolations('#searchGrid', q);
 };
 $('#clearSearch').onclick = () => { $('#searchForm').reset(); $('#searchGrid').innerHTML = ''; };
 $('#globalSearch').onkeydown = (e) => { if (e.key === 'Enter') { go('search'); $('#fPlate').value = e.target.value; $('#searchForm').requestSubmit(); } };
-$('#camForm').onsubmit = async (e) => {
-  e.preventDefault();
-  try { await post(`/api/cameras?name=${encodeURIComponent($('#camName').value)}&source=${encodeURIComponent($('#camSrc').value)}`, {}); toast('Camera added', 'ok'); e.target.reset(); loadCams(); }
-  catch (err) { toast(err.message, 'err'); }
-};
 $('#liveToggle').onclick = (e) => {
   state.live = !state.live;
   e.currentTarget.textContent = state.live ? '⏸' : '▶';
   e.currentTarget.classList.toggle('off', !state.live);
   state.live ? startPoll() : clearInterval(state.poll);
 };
-$('#liveCamFilter').onchange = () => { connectLiveWS($('#liveCamFilter').value); loadLive(); };
 $('#inferForm').onsubmit = async (e) => {
   e.preventDefault();
   const f = $('#inferFile').files[0];
@@ -333,20 +331,24 @@ $('#inferForm').onsubmit = async (e) => {
   try {
     const fd = new FormData();
     fd.append('file', f);
-    fd.append('camera_id', $('#inferCam').value || '1');
+    fd.append('camera_id', '1');
     fd.append('frame_skip', $('#inferSkip').value || '2');
     fd.append('max_frames', $('#inferMax').value || '1500');
     fd.append('low_merge', $('#inferLowMerge').checked ? 'true' : 'false');
+    fd.append('dedup', $('#inferNoDedup').checked ? 'false' : 'true');
+    fd.append('defer_logging', $('#inferDefer').checked ? 'true' : 'false');
+    fd.append('drop_no_plate', $('#inferDropNoPlate').checked ? 'true' : 'false');
     const res = await fetch('/api/infer/video', { method: 'POST', body: fd,
       headers: api.token ? { Authorization: 'Bearer ' + api.token } : {} });
     if (res.status === 401) { logout(); throw new Error('Session expired — sign in again'); }
     if (!res.ok) throw new Error((await res.text()).slice(0, 200));
     const s = await res.json();
     const types = Object.entries(s.by_type || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'none';
-    status.innerHTML = `<span class="kbd">DONE</span> ${s.frames_processed} frames → <b>${s.violation_rows}</b> rows (${types}) in ${s.elapsed_s}s`;
-    out.innerHTML = `${s.annotated_url ? `<figure><video src="${s.annotated_url}" controls class="w-full rounded-xl border border-white/10"></video><figcaption class="text-[11px] text-slate-500 mt-1">annotated output · cam ${s.camera_id}</figcaption></figure>` : '<div class="empty-state">no annotated video</div>'}
+    const logMode = !s.dedup ? 'per-frame rows' : (s.defer_logging ? 'deferred until plate' : 'one row per tracked bike');
+    status.innerHTML = `<span class="kbd">DONE</span> ${s.frames_processed} frames → <b>${s.violation_rows}</b> rows (${types}; plate ${s.rows_with_plate ?? 0}, blank ${s.rows_blank ?? 0}) in ${s.elapsed_s}s · ${logMode}`;
+    out.innerHTML = `${s.annotated_url ? `<figure><video src="${s.annotated_url}" controls class="w-full rounded-xl border border-white/10"></video><figcaption class="text-[11px] text-slate-500 mt-1">annotated output</figcaption></figure>` : '<div class="empty-state">no annotated video</div>'}
       <p class="text-xs text-slate-400 mt-2">Row ids: ${(s.violations || []).slice(0, 20).map(v => '#' + v.id).join(', ') || '—'}${(s.violations || []).length > 20 ? ' …' : ''}</p>`;
-    toast(`Ingested ${s.violation_rows} rows (cam ${s.camera_id})`, 'ok');
+    toast(`Ingested ${s.violation_rows} rows`, 'ok');
     load({ silent: true });
   } catch (err) {
     status.innerHTML = '';
@@ -360,45 +362,6 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'r' || e.key === 'R') && document.activeElement.tagName !== 'INPUT') load({});
 });
 function startPoll() { clearInterval(state.poll); state.poll = setInterval(() => { if (state.live && state.page === 'live' && !document.hidden && !state.wsOk) loadLive(); }, 8000); }
-
-/* ── P2: citizen + watchlist ── */
-async function loadCitizen() {
-  try {
-    const rows = await get('/api/citizen/reports');
-    $('#citizenList').innerHTML = rows.length ? rows.map(r => `<div class="card p-3.5 text-sm"><p class="font-bold text-white font-mono">${r.plate_text}</p><p class="text-xs text-slate-400">#${r.id} · ${r.location || '—'} · ${r.status} · ${(r.ts || '').slice(0, 16).replace('T', ' ')}</p></div>`).join('') : '<div class="empty-state">No citizen reports yet.</div>';
-  } catch (e) { $('#citizenList').innerHTML = `<div class="empty-state">${e.message}</div>`; }
-}
-async function loadWatch() {
-  try {
-    const rows = await get('/api/watchlist');
-    $('#watchList').innerHTML = rows.length ? rows.map(w => `<div class="card p-3 text-sm flex gap-2 items-center"><span class="font-mono font-bold text-white">${w.plate_text}</span><span class="text-xs text-slate-400">${w.note || ''}</span><button class="btn-ghost !py-1 !px-2 text-xs ml-auto" data-unwatch="${w.id}">Remove</button></div>`).join('') : '<div class="empty-state">Watchlist empty.</div>';
-    $$('[data-unwatch]').forEach(b => b.onclick = async () => { await req('/api/watchlist/' + b.dataset.unwatch, { method: 'DELETE' }); toast('Removed', 'ok'); loadWatch(); });
-  } catch (e) { $('#watchList').innerHTML = `<div class="empty-state">${e.message}</div>`; }
-}
-$('#citizenForm')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try {
-    const fd = new FormData();
-    fd.append('plate_text', $('#cPlate').value);
-    fd.append('location', $('#cLoc').value);
-    if ($('#cFile').files[0]) fd.append('file', $('#cFile').files[0]);
-    const res = await fetch('/api/citizen/report', { method: 'POST', body: fd, headers: api.token ? { Authorization: 'Bearer ' + api.token } : {} });
-    if (!res.ok) throw new Error(await res.text());
-    toast('Report submitted', 'ok'); e.target.reset(); loadCitizen();
-  } catch (err) { toast(err.message.slice(0, 120), 'err'); }
-});
-$('#watchForm')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try { await post(`/api/watchlist?plate_text=${encodeURIComponent($('#wPlate').value)}&note=${encodeURIComponent($('#wNote').value)}`, {}); toast('Watchlist added', 'ok'); e.target.reset(); loadWatch(); }
-  catch (err) { toast(err.message.slice(0, 120), 'err'); }
-});
-$('#reidForm')?.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try {
-    const r = await get('/api/reid/trail?plate=' + encodeURIComponent($('#reidPlate').value));
-    $('#reidOut').innerHTML = r.trail.length ? r.trail.map(t => `#${t.id} cam ${t.camera_id} · ${(t.ts || '').slice(0, 16).replace('T', ' ')} · ${t.violation_type}`).join('<br>') : 'No sightings.';
-  } catch (err) { $('#reidOut').textContent = err.message; }
-});
 
 /* ── boot ── */
 renderNav();

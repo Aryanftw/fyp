@@ -26,6 +26,12 @@ def infer_video(file: UploadFile = File(...),
                 no_orphans: bool = Form(False),
                 ocr_every: int = Form(10),
                 crop_imgsz: int = Form(640),
+                dedup: bool = Form(True),
+                defer_logging: bool = Form(True),
+                plate_log_conf: float = Form(0.50),
+                pending_ocr_every: int = Form(2),
+                max_snapshots: int = Form(12),
+                drop_no_plate: bool = Form(False),
                 db: Session = Depends(get_db)):
     """Upload a video, run the Indian-traffic model, ingest rows, return summary.
 
@@ -59,7 +65,11 @@ def infer_video(file: UploadFile = File(...),
             conf=conf, frame_skip=max(1, frame_skip),
             max_frames=max(50, min(max_frames, 20000)), low_merge=low_merge,
             no_orphans=no_orphans, ocr_every=max(0, ocr_every),
-            crop_imgsz=(crop_imgsz or None))
+            crop_imgsz=(crop_imgsz or None), dedup=dedup,
+            defer_logging=defer_logging, plate_log_conf=plate_log_conf,
+            pending_ocr_every=max(1, pending_ocr_every),
+            max_snapshots=max(1, max_snapshots),
+            drop_no_plate=drop_no_plate)
     except RuntimeError as e:
         raise HTTPException(400, str(e))
     summary["source"] = src

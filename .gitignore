@@ -24,6 +24,9 @@ ENV/
 .env
 .env.*
 *.env
+!.env.example
+*.pem
+*.key
 
 # =========================================================
 # Logs
@@ -64,6 +67,8 @@ datasets/
 *.onnx
 *.engine
 *.tflite
+*.ckpt
+*.safetensors
 
 # Keep requirements tracked
 !requirements.txt
@@ -72,6 +77,9 @@ datasets/
 # Evaluation Outputs
 # =========================================================
 evaluation/outputs/
+evaluation/report_figures/
+evaluation/ground_truth.json
+evaluation/ground_truth_tracks.json
 output/
 
 # =========================================================
@@ -103,9 +111,17 @@ Thumbs.db
 # =========================================================
 *.tmp
 *.bak
+/tmp/
+/endsemreport.pdf
 
 # =========================================================
 # Local runtime artifacts (never commit)
 # =========================================================
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*

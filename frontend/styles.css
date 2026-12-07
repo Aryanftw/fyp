@@ -115,14 +115,11 @@ label:focus-within .lbl { color: var(--accent); }
 @media (min-width: 640px) { #vioGrid, #searchGrid { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1280px) { #vioGrid, #searchGrid { grid-template-columns: repeat(3, 1fr); } }
 #page-live .grid.lg\:grid-cols-3, #page-live > div.grid { display: grid; gap: 18px; grid-template-columns: 1fr; }
-@media (min-width: 1024px) { #page-live > div.grid { grid-template-columns: 2fr 1fr; } }
 #page-analytics .grid.md\:grid-cols-2, #page-analytics > div.grid { display: grid; gap: 18px; grid-template-columns: 1fr; }
 @media (min-width: 768px) { #page-analytics > div.grid { grid-template-columns: repeat(2, 1fr); } }
 #searchForm { display: grid; gap: 12px; grid-template-columns: 1fr; }
 @media (min-width: 640px) { #searchForm { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1024px) { #searchForm { grid-template-columns: repeat(6, 1fr); } }
-#citizenForm { display: grid; gap: 12px; grid-template-columns: 1fr; }
-@media (min-width: 640px) { #citizenForm { grid-template-columns: repeat(3, 1fr); } }
 
 /* ── Nav ── */
 #sideNav { padding: 12px; display: flex; flex-direction: column; gap: 2px; }
@@ -219,6 +216,12 @@ select.inp { appearance: auto; }
 .icon-btn:hover { color: var(--text); border-color: rgb(20 20 22 / .28); transform: translateY(-1.5px); box-shadow: var(--shadow); }
 .icon-btn:active { transform: scale(.9); }
 .icon-btn.off { color: var(--warn); border-color: rgb(178 94 0 / .45); background: var(--warn-soft); }
+.card-del { font-size: 10px; font-weight: 700; line-height: 1; color: var(--bad);
+  border: 1px solid rgb(217 45 32 / .3); background: transparent; border-radius: 7px;
+  padding: 4px 6px; transition: background .15s ease, border-color .15s ease, transform .12s var(--ease); }
+.card-del:hover { background: var(--bad-soft); border-color: var(--bad); }
+.card-del:active { transform: scale(.94); }
+.card-del:disabled { opacity: .45; pointer-events: none; }
 
 /* ── KPI / cards ── */
 #kpis .kpi { position: relative; overflow: hidden; transition: transform .18s var(--ease), box-shadow .25s var(--ease); }
@@ -258,7 +261,7 @@ select.inp { appearance: auto; }
 .chip-slate { color: var(--muted); background: rgb(20 20 22 / .05); border-color: var(--border); }
 .chip-blue { color: var(--accent); background: var(--accent-soft); border-color: rgb(47 75 254 / .22); }
 
-/* ── Live / cameras ── */
+/* ── Live ── */
 .hero-empty { border: 1.5px dashed var(--border); border-radius: var(--radius); min-height: 220px;
   display: grid; place-items: center; color: var(--faint); font-size: .82rem; font-weight: 500;
   font-family: var(--mono); letter-spacing: .04em; padding: 16px; text-align: center;
@@ -272,13 +275,6 @@ select.inp { appearance: auto; }
   transition: opacity .15s ease, transform .15s var(--ease), box-shadow .2s var(--ease), border-color .15s ease; }
 .strip-thumb:hover { opacity: 1; transform: translateY(-3px) scale(1.04); border-color: var(--accent);
   box-shadow: var(--shadow); }
-.cam-row { display: flex; align-items: center; gap: 10px; font-size: .82rem;
-  background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
-  padding: 10px 12px; transition: border-color .15s ease, transform .15s var(--ease), box-shadow .2s var(--ease); }
-.cam-row:hover { border-color: var(--border); transform: translateX(3px); box-shadow: var(--shadow); }
-#camForm { margin-top: 16px; border-top: 1px solid var(--border-soft); padding-top: 14px;
-  display: flex; flex-direction: column; gap: 8px; }
-
 /* ── States ── */
 .empty-state { text-align: center; color: var(--faint); font-size: .88rem; padding: 52px 16px;
   border: 1.5px dashed var(--border); border-radius: var(--radius); background: var(--surface); }
@@ -331,10 +327,9 @@ select.inp { appearance: auto; }
 .page { animation: rise .28s var(--ease) both; }
 
 /* ── Misc layout fallbacks ── */
-#chalList, #citizenList, #watchList { display: flex; flex-direction: column; gap: 12px; }
-#chalList .card, #citizenList .card, #watchList .card { transition: transform .15s var(--ease), box-shadow .2s var(--ease); }
-#chalList .card:hover, #citizenList .card:hover, #watchList .card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
-#reidOut { line-height: 1.8; font-family: var(--mono); font-size: .84rem; }
+#chalList { display: flex; flex-direction: column; gap: 12px; }
+#chalList .card { transition: transform .15s var(--ease), box-shadow .2s var(--ease); }
+#chalList .card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
 .font-mono { font-family: var(--mono); }
 .plate-copy { background: var(--surface-2); border: 1px solid transparent; border-radius: 7px;
   padding: 2px 9px; color: inherit; transition: border-color .15s ease, transform .12s var(--ease), background .15s ease; }

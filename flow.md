@@ -18,7 +18,7 @@ Input (video file / webcam / single image)
       → rule check                            (violation_logic.py, pure python)
       → if violation: OCR plate               (EasyOCR, rectify + 7 variants + confusion_fix → (text,conf,status))
   → draw boxes + banner → save video frame
-  → if violation: log once per bike per frame
+  → if violation: hold snapshot until a plausible plate (deferred, D36; --no_dedup = immediate per frame)
       → default: ViolationLogger → output/violations/*.jpg + violations_log.csv
       → with --use_db: backend DBLogger → SQLite + output/backend_evidence/ + CSV compat
 
@@ -40,7 +40,7 @@ Entries:
 
 | Entry | File | Use |
 |---|---|---|
-| Video / webcam loop | `detect.py` | Real runs. `--model` single weights, `--use_db`, `--camera_id`, `--model_version` (default `indian-1`), `--night auto\|on\|off`, `--dehaze`. |
+| Video / webcam loop | `detect.py` + `detection/runner.py` | Real runs. `--model` single weights, `--use_db`, `--camera_id`, `--model_version` (default `indian-1`), `--night auto\|on\|off`, `--dehaze`, `--tracker bytetrack\|iou\|none`, `--log_mode deferred\|immediate`, `--plate_log_conf`, `--pending_ocr_every`, `--max_snapshots`, `--drop_no_plate`, `--no_dedup`. |
 | Single image | `test_image.py` | Quick check. `--model`, `frame_id=0`, saves `test_result.jpg`. |
 | Raw model dump | `debug_test.py` | Bypass pipeline, print all boxes at `conf=0.01`. `--model --image --conf`. |
 | GPU check | `test.py` | `torch.cuda` sanity check only (CPU-safe). |
@@ -87,11 +87,12 @@ Entries:
 
 ### Step 7 — Logging / evidence
 - CSV: `violations/…_violation.jpg`, `plates/…_plate.jpg`, row with raw + valid/unhelmeted (posix). `[LOG]`.
-- DB: SQLite row (`track_id` defaults to `moto_idx` until 3.1 tracker; `model_version`; `plate_status`) + evidence via `storage.py` + CSV compat. `[DBLOG]`. Ingest also checks watchlist + publishes live event (D24/D26).
-- Known limitation: once per bike **per frame** (no tracking yet — ROADMAP 3.1).
+- DB: SQLite row (`track_id` = persistent ByteTrack id; `model_version`; `plate_status`) + evidence via `storage.py` + CSV compat. `[DBLOG]`. Ingest also checks watchlist + publishes live event (D24/D26).
+- Dedup: one row per `(track_id, violation)`; later sharper OCR reads patch the emitted row (D35).
+- Deferred (D36): violating snapshots wait for a plausible plate (`--plate_log_conf`, default 0.50), then the frame nearest the plate read is written; pending tracks OCR every `--pending_ocr_every` frames. At track end, flush a blank row or drop it with `--drop_no_plate`. `--no_dedup` forces immediate per-frame rows.
 
 ### Step 8 — Loop / writer
-- Every `frame_skip`-th frame; night-flagged count in summary; boxes stack per frame; writer + `--show`; div-zero-guarded summary.
+- Shared `detection/runner.py` for CLI + backend; every `frame_skip`-th frame; night-flagged count in summary; boxes stack per frame; writer + `--show`; div-zero-guarded summary.
 
 ### Step 9 — Backend API (no Docker)
 - Per Step-9 block above. Challan fines: No Helmet ₹1000 / Triple Riding ₹2000 / Mobile Use ₹1500. PDF multi-line + QR placeholder (D25); notify console + Telegram fail-open; fuzzy search `?fuzzy&max_dist` (D25); live hub publish/status + WS stream (D24); P2 citizen/watchlist/ReID/summary/i18n/research (D26).

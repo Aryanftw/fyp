@@ -1,6 +1,33 @@
 # Changelog
 
+## 2026-12-04 — Dashboard delete-frame action
+- Violation cards now expose a small **Delete** button. It confirms first, calls the existing officer-only `DELETE /api/violations/{id}` endpoint, removes the row + evidence files + dependent challans, updates KPIs/live grid, and refreshes the active view.
+- Detail-modal delete remains available. Bumped static asset cache keys to `v=5` for `app.js` and `styles.css`.
+
+
+## 2026-12-04 — Deferred plate-gated logging + collision-safe track IDs (D36)
+- `detection/runner.py`: new deferred mode holds violating snapshots until a plausible plate is accepted (`--plate_log_conf`, default 0.50), then emits the violating frame nearest the plate-read frame. Pending tracks get faster OCR (`--pending_ocr_every`, default 2); `--max_snapshots` bounds memory. At track end/retirement, blank rows are flushed by default or dropped with `--drop_no_plate`. `--no_dedup` forces immediate per-frame logging.
+- `detection/tracker.py`: `BikeTrack` keeps deferred snapshots, pending types, anchor proof frames, best accepted plate evidence, and flush state. `TrackManager` keeps retired-state tombstones so revived ByteTrack IDs reuse their logged/pending state; manual fallback IDs now use a negative namespace to avoid collisions with ByteTrack's positive IDs.
+- CLI/backend/UI: added `--log_mode`, `--plate_log_conf`, `--pending_ocr_every`, `--max_snapshots`, `--drop_no_plate`; upload form adds **wait for readable plate** (default on) and **drop if no plate**. `/api/infer/video` accepts the corresponding form fields and returns plated/blank counts plus `defer_logging`.
+- Tests: new `tests/test_deferred_logging.py` (6/6); tracker tests expanded to 8/8 (fallback ID namespace + retired-state revival); `verify_e2e.py` now cleans stale CSV/profile/video outputs before a video run and includes the new suite.
+- Measured: `video-2.mp4 --frame_skip 4` — **11 rows, 6 plated, 5 explicit blanks, 0 duplicates**, 92.8 s; `test-video.mp4 --frame_skip 3` — deferred **2 rows** vs immediate **12**. Tests-only verifier **8/8**. Post-D36 full `frame_skip=1` attempt hit a local CUDA/OCR hang; pre-D36 full E2E remains 15/15.
+
+## 2026-12-03 — Shared runner + ByteTrack + dedup + per-track eval (D35)
+- New `detection/runner.py` (`RunnerConfig`, `probe_source`, `run_video`) now drives both `detect.py` and `backend/infer.py`; orphan helpers moved to `detection/orphans.py`, tracking/smoothing to `detection/tracker.py` (re-exported by `detect.py`).
+- `detection/tracker.py`: `TrackManager` wraps Ultralytics' native **ByteTrack** (no extra inference) with persistent `track_id`; `--tracker {bytetrack,iou,none}` keeps the greedy-IoU fallback. `BikeTrack` retains majority-vote smoothing, carry-forward heads and plate consensus.
+- Once-per-track dedup: one CSV/DB row per `(track_id, violation)`; `--no_dedup` restores per-frame rows. Later sharper OCR reads patch the emitted row (`ViolationLogger.update_plate`, `DBLogger.update_plate`) instead of adding duplicates.
+- `evaluate.py`: `--group-by {auto,plate,track}`, per-track GT (`tracks` with frame spans), ID-first track matching + plate/frame fallback, `dedup` metrics, and `--init-gt --tracks` export. Auto falls back to plate grouping for old CSVs that stored `moto_idx` in `track_id`.
+- `verify_e2e.py`: new `tests/test_tracker.py` (6/6) and a **no duplicate track/violation rows** check; evaluate tests now 14/14.
+- Measured: multi-bike 120-frame clip 365 raw rows → **7 dedup rows / 0 duplicates**; full `video-2.mp4` 13 dedup rows / 18 tracks / **0 duplicates**, 3.8 fps (122.7 s). Generated `evaluation/ground_truth_tracks.json` (13 tracks, 6 plates — auto template, verify before citing).
+
 > Updated on every change. Newest first. Format: `## YYYY-MM-DD — title` + bullets.
+
+## 2026-12-02 — Clip-level evaluation harness (D34)
+- New root `evaluate.py` (additive, no core changes): scores a `detect.py` run against a ground-truth JSON and reports plate **exact-match / CER / precision / recall / F1**, violation **per-type + micro P/R/F1**, and **latency** from `profile.json`.
+- Modes: `--csv/--profile` scores an existing run; `--run --video` runs detect.py first; `--init-gt` builds a GT template from the most frequent confirmed plates.
+- Ground truth is one JSON per clip (`plates: [{text, violations}]`, optional `expected_violation_types`, or a `{"videos": {...}}` wrapper). Writes `evaluation/outputs/eval_<clip>.json` + `.md`.
+- Added `evaluation/ground_truth.json` seed for `video-2.mp4` (verify each plate) and `tests/test_evaluate.py` (9/9); wired into `verify_e2e.py` (now 6 suites, all green).
+- Sample `video-2.mp4`: plates **3/3 exact, CER 0.000**, plate P/R/F1 **0.375/1.000/0.545** (5 additional confirmed plates counted spurious — GT currently lists only 3 bikes), latency **146.8 s / 3.19 fps / 1260 ms per OCR read**.
 
 ## 2026-12-02 — OCR fast path: recognition-only Paddle + track plate-lock (D33)
 - Paddle full pipeline (det+rec) cost ~1.04 s/call; after D32 disabled PARSeq the 468-frame `video-2.mp4` took **592 s** (462 Paddle calls). Detection is redundant on tight plate crops/lines.

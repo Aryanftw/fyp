@@ -33,6 +33,9 @@ TESTS = [
     "tests/test_violation_logic.py",
     "tests/test_plate_utils.py",
     "tests/test_ocr_night_p2.py",
+    "tests/test_evaluate.py",
+    "tests/test_tracker.py",
+    "tests/test_deferred_logging.py",
 ]
 
 results = []
@@ -112,6 +115,25 @@ def validate_csv(csv_path):
            str(sorted(statuses)))
 
 
+def check_dedup(csv_path):
+    """Once-per-track dedup: no (track_id, violation) pair may repeat."""
+    if not csv_path.exists():
+        record("Dedup check", False, "CSV missing")
+        return
+    rows = list(csv.DictReader(open(csv_path, newline="", encoding="utf-8")))
+    pairs = {}
+    for r in rows:
+        tid = (r.get("track_id") or "").strip()
+        if not tid:
+            continue
+        for v in re.split(r"\s*\|\s*", r.get("violations") or ""):
+            if v:
+                pairs[(tid, v)] = pairs.get((tid, v), 0) + 1
+    dups = sum(c - 1 for c in pairs.values() if c > 1)
+    record("No duplicate track/violation rows", dups == 0,
+           f"{dups} duplicates across {len(pairs)} pairs")
+
+
 def check_video(video, model, out_dir):
     v = Path(video)
     if not v.is_absolute():
@@ -124,6 +146,13 @@ def check_video(video, model, out_dir):
         return
     out_dir = ROOT / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
+    # A previous run must not contaminate the CSV/dedup check.
+    for stale in ("violations_log.csv", "profile.json",
+                  "annotated_output.mp4"):
+        try:
+            (out_dir / stale).unlink()
+        except FileNotFoundError:
+            pass
     cmd = [PY, "detect.py", "--source", str(v), "--model", model,
            "--frame_skip", "1", "--ocr_every", "10", "--crop_imgsz", "640",
            "--profile", "--output_dir", str(out_dir)]
@@ -152,6 +181,7 @@ def check_video(video, model, out_dir):
         except Exception as e:
             record("profile.json parse", False, f"{type(e).__name__}")
     validate_csv(out_dir / "violations_log.csv")
+    check_dedup(out_dir / "violations_log.csv")
 
 
 def check_backend(video=None):

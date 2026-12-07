@@ -200,3 +200,45 @@ class ViolationLogger:
             f"Faces={face_count}(bare={unhelmeted_count}) | "
             f"Plate='{plate_text}'"
         )
+    def update_plate(self, row_id=None, *, frame_id=None, track_id=None,
+                     violations=None, plate_text="", plate_conf=0.0,
+                     plate_status=None):
+        """Patch the plate fields of an already-written row (dedup updates).
+
+        ``row_id`` is accepted for parity with :class:`DBLogger`; CSV rows are
+        located by run/frame/track/violation. Rewrites the file in place.
+        """
+        if frame_id is None or track_id is None:
+            return False
+        if plate_status is None:
+            try:
+                from utils.plate_utils import is_valid_plate
+                plate_status = "confirmed" if is_valid_plate(plate_text) else "unreadable"
+            except Exception:
+                plate_status = "unreadable"
+        target = " | ".join(violations or [])
+        rows, changed = [], False
+        try:
+            with open(self.log_path, newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                fieldnames = reader.fieldnames or self.CSV_FIELDS
+                for row in reader:
+                    if (row.get("run_id") == self.run_id
+                            and str(row.get("frame_id")) == str(frame_id)
+                            and str(row.get("track_id")) == str(track_id)
+                            and (row.get("violations") or "") == target):
+                        row["plate_text"] = plate_text
+                        row["plate_conf"] = round(float(plate_conf or 0.0), 4)
+                        row["plate_status"] = plate_status
+                        changed = True
+                    rows.append(row)
+            if changed:
+                tmp = str(self.log_path) + ".tmp"
+                with open(tmp, "w", newline="", encoding="utf-8") as f:
+                    writer = csv.DictWriter(f, fieldnames=fieldnames)
+                    writer.writeheader()
+                    writer.writerows(rows)
+                os.replace(tmp, self.log_path)
+        except Exception:
+            return False
+        return changed

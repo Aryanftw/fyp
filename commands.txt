@@ -27,6 +27,15 @@ python detect.py --model $MODEL --source 0 --show --no_save_video
 # 7. Log to backend DB instead of CSV
 python detect.py --model $MODEL --source input-video.mp4 --use_db --camera_id 1 --model_version indian-1
 
+# 7b. Deferred plate-gated logging (default): wait for a readable plate, emit nearest violation frame
+python detect.py --model $MODEL --source input-video.mp4 --no_save_video --log_mode deferred
+
+# 7c. Strict deferred mode: drop violations that never get a readable plate
+python detect.py --model $MODEL --source input-video.mp4 --no_save_video --drop_no_plate
+
+# 7d. Immediate per-frame diagnostics (disables deferred/dedup)
+python detect.py --model $MODEL --source input-video.mp4 --no_save_video --no_dedup
+
 # 8. Debug raw detections on image (conf=0.01 shows everything model sees)
 python debug_test.py --model $MODEL --image image1.jpg --conf 0.01
 
@@ -39,10 +48,13 @@ python tests/test_violation_logic.py && python tests/test_box_utils.py && python
 # 11. Evaluate (mAP table; --exclude-mobile reports 5-class mean, mobile out of scope D27)
 python training/evaluate_models.py --model $MODEL --data datasets/indian_traffic/data.yaml --exclude-mobile
 
-# 12. Model confusion matrix
-python evaluation/confusion_matrix_models.py --model $MODEL --data datasets/indian_traffic/data.yaml
+# 12. Report-ready model confusion matrix (raw + normalised + combined)
+python evaluation/report_model_confusion.py --split test
+# outputs: evaluation/report_figures/fig_model_confusion_matrix*.png
 
-# 13. Violation confusion matrix (needs evaluation/test_images + ground_truth.csv)
+# 13. Report-ready binary/violation confusion matrices from a results CSV
+python evaluation/report_binary_confusion.py --csv evaluation/outputs/violation_results.csv
+# CSV must contain matching gt_<flag> / pred_<flag> columns. To create it:
 python evaluation/create_ground_template.py --images_dir evaluation/test_images
 python evaluation/confusion_matrix_violations.py --model $MODEL --images_dir evaluation/test_images --ground_truth evaluation/ground_truth.csv
 

@@ -1,9 +1,9 @@
 """Video inference service for the dashboard upload feature.
 
-Runs the same single-model pipeline as detect.py (detect_all cascade-breaker,
-orphan recovery, IoU tracker + smoothed verdicts, carry-forward heads,
-best-plate voting) and ingests rows via DBLogger, so upload results show up
-on the dashboard exactly like CLI runs.
+Runs the same shared pipeline as ``detect.py`` (single-model detect_all
+cascade-breaker, orphan recovery, ByteTrack + smoothed verdicts, carry-forward
+heads, best-plate voting, once-per-track dedup) and ingests rows via DBLogger,
+so upload results show up on the dashboard exactly like CLI runs.
 
 Heavy: model loads once per process (lazy singleton); concurrent uploads are
 serialized with a lock. Callers should bound work with frame_skip/max_frames.
@@ -21,13 +21,9 @@ _sys.path.insert(0, _os.path.join(_REPO, "training"))
 from arch.custom_modules import register_custom_modules  # noqa: E402
 register_custom_modules()
 
-import cv2 as _cv2  # noqa: E402
-
-import detect as _detect  # noqa: E402 (reuses find_orphans/BikeTrack/match_tracks)
 from detection.model_inference import Models as _Models  # noqa: E402
-from detection.motorcycle_pipeline import process_motorcycle as _process  # noqa: E402
-from utils.draw_utils import draw_frame_counter as _counter  # noqa: E402
-from utils.night import enhance_frame as _enhance, dehaze_lite as _dehaze, is_night as _is_night  # noqa: E402
+from detection.runner import RunnerConfig as _RunnerConfig  # noqa: E402
+from detection.runner import run_video as _run_engine  # noqa: E402
 from backend.dblogger import DBLogger as _DBLogger  # noqa: E402
 from backend.config import EVIDENCE_DIR as _EVIDENCE_DIR  # noqa: E402  (ensures output/ layout)
 
@@ -95,6 +91,10 @@ def run_video(source_path: str, *, model_path: str = DEFAULT_MODEL,
               orphan_conf: float = 0.45, low_merge: bool = False,
               conf_low: float | None = None, ocr_gpu: bool = False,
               ocr_every: int = 10, crop_imgsz: int | None = None,
+              tracker: str = "bytetrack", dedup: bool = True,
+              defer_logging: bool = True, plate_log_conf: float = 0.50,
+              pending_ocr_every: int = 2, max_snapshots: int = 12,
+              drop_no_plate: bool = False,
               out_name: str | None = None) -> dict:
     """Process a video file end-to-end. Returns a JSON-serializable summary.
 
@@ -103,172 +103,57 @@ def run_video(source_path: str, *, model_path: str = DEFAULT_MODEL,
     """
     t0 = _time.time()
     models = get_model(model_path)
-    # Per-request thresholds ride on the shared model object temporarily.
-    saved = (models.conf, models.conf_helmet, models.conf_nohelmet,
-             models.conf_triple, models.conf_plate, models.imgsz)
-    models.conf, models.conf_helmet, models.conf_nohelmet = conf, conf_helmet, conf_nohelmet
-    models.conf_triple, models.conf_plate, models.imgsz = conf_triple, conf_plate, imgsz
-    try:
-        return _run_locked(
-            models, source_path, camera_id=camera_id, model_version=model_version,
-            frame_skip=frame_skip, max_frames=max_frames,
-            smooth_window=smooth_window, smooth_iou=smooth_iou,
-            smooth_missed=smooth_missed, no_orphans=no_orphans,
-            orphan_conf=orphan_conf, low_merge=low_merge,
-            conf_low=conf_low, ocr_gpu=ocr_gpu, ocr_every=ocr_every,
-            crop_imgsz=crop_imgsz, out_name=out_name,
-            base_conf=conf, elapsed0=t0)
-    finally:
-        (models.conf, models.conf_helmet, models.conf_nohelmet,
-         models.conf_triple, models.conf_plate, models.imgsz) = saved
+    stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_name = out_name or f"upload_{stamp}_cam{camera_id}.mp4"
+    out_rel = f"output/{out_name}"
 
-
-def _run_locked(models, source_path, *, camera_id, model_version,
-                frame_skip, max_frames, smooth_window, smooth_iou,
-                smooth_missed, no_orphans, orphan_conf, low_merge,
-                conf_low, ocr_gpu, ocr_every, crop_imgsz, out_name,
-                base_conf, elapsed0) -> dict:
     with _LOCK:
-        cap = _cv2.VideoCapture(source_path)
-        if not cap.isOpened():
-            raise RuntimeError(f"Cannot open video: {source_path}")
-        fps = cap.get(_cv2.CAP_PROP_FPS) or 25.0
-        fw = int(cap.get(_cv2.CAP_PROP_FRAME_WIDTH))
-        fh = int(cap.get(_cv2.CAP_PROP_FRAME_HEIGHT))
-
-        stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_name = out_name or f"upload_{stamp}_cam{camera_id}.mp4"
-        out_rel = f"output/{out_name}"
-        _os.makedirs("output", exist_ok=True)
-        writer = None
-        if fw > 0 and fh > 0:
-            writer = _cv2.VideoWriter(out_rel,
-                                      _cv2.VideoWriter_fourcc(*"mp4v"),
-                                      fps / max(1, frame_skip), (fw, fh))
-            if writer is not None and not writer.isOpened():
-                writer = None
-
-        logger = _DBLogger(camera_id=camera_id, model_version=model_version)
-        tracks: list = []
-        smooth_on = smooth_window and smooth_window > 0
-        fallback_conf = conf_low if conf_low is not None else max(0.05, base_conf * 0.4)
-        frame_id, processed, rows = 0, 0, []
+        # Per-request thresholds ride on the shared model object temporarily.
+        saved = (models.conf, models.conf_helmet, models.conf_nohelmet,
+                 models.conf_triple, models.conf_plate, models.imgsz)
+        models.conf, models.conf_helmet, models.conf_nohelmet = conf, conf_helmet, conf_nohelmet
+        models.conf_triple, models.conf_plate, models.imgsz = conf_triple, conf_plate, imgsz
         try:
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                frame_id += 1
-                if frame_id % frame_skip != 0:
-                    continue
-                processed += 1
-                if processed > max_frames:
-                    break
-                frame = _enhance(frame, mode="auto", thresh=60.0)
-
-                full = models.detect_all(frame)
-                moto_dets = full["bikes"]
-                if not moto_dets:
-                    full_low = models.detect_all(frame, bike_conf=fallback_conf)
-                    moto_dets = full_low["bikes"]
-                    if moto_dets:
-                        for k in ("helmets", "nohelmets", "triples", "mobiles", "plates"):
-                            if not full_low.get(k) and full.get(k):
-                                full_low[k] = full[k]
-                        full = full_low
-                elif low_merge:
-                    extra = models.detect_all(frame, bike_conf=fallback_conf)["bikes"]
-                    mine = [d.box for d in moto_dets]
-                    for d in extra:
-                        try:
-                            ov = max((_detect._box_iou(d.box, b) for b in mine), default=0.0)
-                        except Exception:
-                            ov = 0.0
-                        if ov < 0.30:
-                            moto_dets.append(d)
-                            mine.append(d.box)
-
-                orphan_boxes = [] if no_orphans else _detect.find_orphans(
-                    full, moto_dets, fw, fh, conf_min=orphan_conf)
-                all_bikes = [(d.box, False) for d in moto_dets] + [
-                    (b, True) for b in orphan_boxes]
-
-                matched = {}
-                if smooth_on:
-                    boxes_only = [b for b, _ in all_bikes]
-                    matched, unmatched = _detect.match_tracks(tracks, boxes_only, smooth_iou)
-                    hit = set(matched.values())
-                    for t in tracks:
-                        t.missed = 0 if t in hit else t.missed + 1
-                    tracks = [t for t in tracks if t.missed <= smooth_missed]
-                    for i, t in matched.items():
-                        if t.missed > smooth_missed:
-                            continue
-                        t.box = boxes_only[i]
-                    for i in unmatched:
-                        t = _detect.BikeTrack(boxes_only[i], smooth_window)
-                        tracks.append(t)
-                        matched[i] = t
-                    for i in [i for i, t in matched.items() if t not in tracks]:
-                        t = _detect.BikeTrack(boxes_only[i], smooth_window)
-                        tracks.append(t)
-                        matched[i] = t
-
-                annotated = frame.copy()
-                for moto_idx, (moto_box, _orphan) in enumerate(all_bikes):
-                    track = matched.get(moto_idx) if smooth_on else None
-                    smoothed = track.verdict() if track is not None else None
-                    carry = track.get_carry() if track is not None else None
-                    skip_ocr = (track is not None and ocr_every > 1
-                                and (frame_id - track.last_ocr_frame) < ocr_every)
-                    output = _process(
-                        frame=frame, moto_box=moto_box, models=models,
-                        frame_id=frame_id, moto_idx=moto_idx, ocr_gpu=ocr_gpu,
-                        annotated_frame=annotated, full_frame=full,
-                        smoothed_violations=smoothed, carry_dets=carry,
-                        skip_ocr=skip_ocr, crop_imgsz=crop_imgsz)
-                    if track is not None:
-                        track.history.append(output.get("raw_violations", output["violations"]))
-                        track.refresh_carry(output.get("frame_heads", {}))
-                        track.update_plate(output.get("plate_text", ""),
-                                           output.get("plate_conf", 0.0),
-                                           output.get("plate_sharpness", 0.0))
-                        if not skip_ocr:
-                            track.last_ocr_frame = frame_id
-                    annotated = output["annotated_frame"]
-                    if output["has_violation"]:
-                        use_track = track is not None and bool(track.best_plate[0])
-                        log_plate = (track.best_plate[0] if use_track
-                                     else output["plate_text"])
-                        log_conf = (track.best_plate[1] if use_track
-                                    else output.get("plate_conf", 0.0))
-                        vid = logger.save(
-                            frame_id=frame_id, violations=output["violations"],
-                            helmet_count=output["result"].helmet_count,
-                            face_count=output["result"].face_count,
-                            moto_crop=output["moto_crop"], plate_crop=output["plate_crop"],
-                            plate_text=log_plate, moto_idx=moto_idx,
-                            valid_helmet_count=output["result"].valid_helmet_count,
-                            unhelmeted_count=output["result"].unhelmeted_count,
-                            plate_conf=log_conf)
-                        rows.append({"id": vid, "frame": frame_id,
-                                     "violations": output["violations"],
-                                     "plate": log_plate})
-                _counter(annotated, frame_id)
-                if writer is not None:
-                    writer.write(annotated)
+            logger = _DBLogger(camera_id=camera_id, model_version=model_version)
+            cfg = _RunnerConfig(
+                frame_skip=frame_skip, max_frames=max_frames,
+                conf_low=conf_low, low_merge=low_merge,
+                no_orphans=no_orphans, orphan_conf=orphan_conf,
+                smooth_window=smooth_window, smooth_iou=smooth_iou,
+                smooth_missed=smooth_missed, tracker=tracker,
+                ocr_gpu=ocr_gpu, ocr_every=ocr_every,
+                crop_imgsz=crop_imgsz, plate_gate=True,
+                night="auto", night_thresh=60.0, dehaze=False,
+                dedup=dedup,
+                defer_logging=defer_logging and dedup,
+                plate_log_conf=plate_log_conf,
+                pending_ocr_every=max(1, pending_ocr_every),
+                max_snapshots=max(1, max_snapshots),
+                drop_no_plate=drop_no_plate,
+                show=False,
+                model_version=model_version, camera_id=camera_id,
+            )
+            summary = _run_engine(
+                source_path, models, logger=logger,
+                config=cfg, output_path=out_rel)
         finally:
-            cap.release()
-            if writer is not None:
-                writer.release()
-        counts: dict = {}
-        for r in rows:
-            for v in r["violations"]:
-                counts[v] = counts.get(v, 0) + 1
-        return {"camera_id": camera_id, "model_version": model_version,
-                "frames_processed": processed,
-                "bikes_seen": sum(1 for _ in tracks),
-                "violation_rows": len(rows), "by_type": counts,
-                "violations": rows[:500],
-                "annotated_video": out_rel if writer is not None or _os.path.exists(out_rel) else None,
-                "elapsed_s": round(_time.time() - elapsed0, 1)}
+            (models.conf, models.conf_helmet, models.conf_nohelmet,
+             models.conf_triple, models.conf_plate, models.imgsz) = saved
+
+    rows = summary["rows"]
+    return {
+        "camera_id": camera_id,
+        "model_version": model_version,
+        "frames_processed": summary["frames_processed"],
+        "bikes_seen": summary["tracks_seen"],
+        "violation_rows": len(rows),
+        "rows_with_plate": summary.get("rows_with_plate", 0),
+        "rows_blank": summary.get("rows_blank", 0),
+        "by_type": summary["by_type"],
+        "violations": rows[:500],
+        "annotated_video": summary["annotated_video"],
+        "tracker": summary["tracker_mode"],
+        "dedup": dedup,
+        "defer_logging": summary.get("deferred_logging", False),
+        "elapsed_s": round(_time.time() - t0, 1),
+    }

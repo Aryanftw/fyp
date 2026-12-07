@@ -15,6 +15,7 @@
 
 # ── Detection / training (detect.py, training/) ──
 ultralytics
+lap>=0.5.12          # ByteTrack association (detection/tracker.py)
 torch
 torchvision
 opencv-python
